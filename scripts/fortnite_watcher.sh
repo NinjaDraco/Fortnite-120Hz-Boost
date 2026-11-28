@@ -58,16 +58,27 @@ apply_120hz_display() {
 }
 
 apply_gaming_tuning() {
-    # Keep Prime cluster (CPUs 6-7) unlocked at 4.32GHz; cap Oryon-L (policy0) at 3.07GHz
-    # to curb 6-core heat buildup before skin hits 60C thermal throttling.
-    write_if_diff "3072000" /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq
+    # Unlock both clusters completely (SM8750: 6x Oryon-L 3.53GHz + 2x Oryon-Prime 4.32GHz).
+    # Telemetry proves RHIThreadTime on policy0 is the #1 120fps bottleneck, not GPU.
+    write_if_diff "3532800" /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq
     write_if_diff "4320000" /sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq
-    write_if_diff "748800" /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq
-    write_if_diff "1017600" /sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq
+    write_if_diff "1363200" /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq
+    write_if_diff "1689600" /sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq
 
-    # Lower scx target_loads (90 -> 72) for snappier frequency ramp on UE5 bursts
-    write_if_diff "72" /sys/devices/system/cpu/cpufreq/policy0/scx/target_loads
-    write_if_diff "72" /sys/devices/system/cpu/cpufreq/policy6/scx/target_loads
+    # Real SM8750 WALT tuning (stock hispeed=1.34/1.69GHz@90% pinned Prime p50 at 1689MHz)
+    write_if_diff "2400000" /sys/devices/system/cpu/cpufreq/policy0/walt/hispeed_freq
+    write_if_diff "75" /sys/devices/system/cpu/cpufreq/policy0/walt/hispeed_load
+    write_if_diff "3283200" /sys/devices/system/cpu/cpufreq/policy6/walt/hispeed_freq
+    write_if_diff "75" /sys/devices/system/cpu/cpufreq/policy6/walt/hispeed_load
+    write_if_diff "55" /proc/sys/walt/sched_downmigrate
+    write_if_diff "libUnreal.so" /proc/sys/walt/sched_lib_name
+    write_if_diff "255" /proc/sys/walt/sched_lib_mask_force
+    write_if_diff "1" /proc/sys/walt/sched_boost
+    write_if_diff "1" /proc/sys/walt/input_boost/sched_boost_on_input
+
+    # Prevent core_ctl from pausing Prime/Perf cores during active frame bursts
+    write_if_diff "6" /sys/devices/system/cpu/cpu0/core_ctl/min_cpus
+    write_if_diff "2" /sys/devices/system/cpu/cpu6/core_ctl/min_cpus
 
     # Ensure top-app and g-others cpusets include all 8 cores (undo 0-5 sub-bucket cap)
     write_if_diff "0-7" /dev/cpuset/top-app/cpus
@@ -78,8 +89,9 @@ apply_gaming_tuning() {
     write_if_diff "20.00" /dev/cpuctl/top-app/cpu.uclamp.min
     write_if_diff "max" /dev/cpuctl/top-app/cpu.uclamp.max
 
-    # Clear CPU cluster thermal cooling state cleanly (keep 0644 perms)
-    for cd in /sys/class/thermal/cooling_device32/cur_state /sys/class/thermal/cooling_device33/cur_state; do
+    # Clear CPU/DDR/GPU thermal cooling devices cleanly
+    for idx in 8 9 31 32 33 34 36; do
+        cd="/sys/class/thermal/cooling_device${idx}/cur_state"
         if [ -e "$cd" ]; then
             chmod 0644 "$cd" 2>/dev/null
             cur=$(cat "$cd" 2>/dev/null)
@@ -87,12 +99,18 @@ apply_gaming_tuning() {
         fi
     done
 
-    # WALT sched_boost hint if present
-    [ -e /proc/sys/walt/sched_boost ] && write_if_diff "1" /proc/sys/walt/sched_boost
+    # Raise DDR/LLCC bus_dcvs boost floor to prevent memory latency stalls on RHI/streaming
+    write_if_diff "3686000" /sys/devices/system/cpu/bus_dcvs/DDR/boost_freq
+    write_if_diff "1066000" /sys/devices/system/cpu/bus_dcvs/LLCC/boost_freq
 
-    # Adreno 830 full dynamic band
-    write_if_diff "160000000" /sys/class/kgsl/kgsl-3d0/devfreq/min_freq
+    # Adreno 830 gaming floor (525MHz..1100MHz, idle_timer=10s) to kill downclock slumps
+    write_if_diff "8" /sys/class/kgsl/kgsl-3d0/min_pwrlevel
+    write_if_diff "0" /sys/class/kgsl/kgsl-3d0/max_pwrlevel
     write_if_diff "1100000000" /sys/class/kgsl/kgsl-3d0/devfreq/max_freq
+    write_if_diff "10000" /sys/class/kgsl/kgsl-3d0/idle_timer
+
+    # Curb zRAM swap thrashing (CSV showed 413-468MB swapped while 1.4GB RAM stayed free)
+    write_if_diff "10" /proc/sys/vm/swappiness
 
     # Esports raw touch
     if [ -d /proc/touchpanel ]; then
@@ -105,19 +123,31 @@ apply_gaming_tuning() {
 guard_gaming_nodes() {
     # Pure sysfs check/repair while Fortnite is foregrounded (zero dumpsys/settings IPC)
     p0=$(cat /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq 2>/dev/null || echo 0)
-    [ "$p0" -lt 2745600 ] 2>/dev/null && write_if_diff "3072000" /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq
+    [ "$p0" -lt 3321600 ] 2>/dev/null && write_if_diff "3532800" /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq
     p6=$(cat /sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq 2>/dev/null || echo 0)
     [ "$p6" -lt 4089600 ] 2>/dev/null && write_if_diff "4320000" /sys/devices/system/cpu/cpufreq/policy6/scaling_max_freq
 
-    write_if_diff "72" /sys/devices/system/cpu/cpufreq/policy0/scx/target_loads
-    write_if_diff "72" /sys/devices/system/cpu/cpufreq/policy6/scx/target_loads
+    write_if_diff "2400000" /sys/devices/system/cpu/cpufreq/policy0/walt/hispeed_freq
+    write_if_diff "75" /sys/devices/system/cpu/cpufreq/policy0/walt/hispeed_load
+    write_if_diff "3283200" /sys/devices/system/cpu/cpufreq/policy6/walt/hispeed_freq
+    write_if_diff "75" /sys/devices/system/cpu/cpufreq/policy6/walt/hispeed_load
+    write_if_diff "55" /proc/sys/walt/sched_downmigrate
+    write_if_diff "libUnreal.so" /proc/sys/walt/sched_lib_name
+    write_if_diff "255" /proc/sys/walt/sched_lib_mask_force
+    write_if_diff "6" /sys/devices/system/cpu/cpu0/core_ctl/min_cpus
+    write_if_diff "2" /sys/devices/system/cpu/cpu6/core_ctl/min_cpus
     write_if_diff "0-7" /dev/cpuset/top-app/cpus
     write_if_diff "0-7" /dev/cpuset/top-app/g-others/cpus
     write_if_diff "1" /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive
     write_if_diff "20.00" /dev/cpuctl/top-app/cpu.uclamp.min
+    write_if_diff "3686000" /sys/devices/system/cpu/bus_dcvs/DDR/boost_freq
+    write_if_diff "1066000" /sys/devices/system/cpu/bus_dcvs/LLCC/boost_freq
+    write_if_diff "8" /sys/class/kgsl/kgsl-3d0/min_pwrlevel
     write_if_diff "1100000000" /sys/class/kgsl/kgsl-3d0/devfreq/max_freq
+    write_if_diff "10" /proc/sys/vm/swappiness
 
-    for cd in /sys/class/thermal/cooling_device32/cur_state /sys/class/thermal/cooling_device33/cur_state; do
+    for idx in 8 9 31 32 33 34 36; do
+        cd="/sys/class/thermal/cooling_device${idx}/cur_state"
         if [ -e "$cd" ]; then
             cur=$(cat "$cd" 2>/dev/null)
             if [ "$cur" != "0" ]; then
@@ -129,8 +159,23 @@ guard_gaming_nodes() {
 }
 
 restore_idle_defaults() {
-    write_if_diff "90" /sys/devices/system/cpu/cpufreq/policy0/scx/target_loads
-    write_if_diff "90" /sys/devices/system/cpu/cpufreq/policy6/scx/target_loads
+    write_if_diff "556800" /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq
+    write_if_diff "1017600" /sys/devices/system/cpu/cpufreq/policy6/scaling_min_freq
+    write_if_diff "1344000" /sys/devices/system/cpu/cpufreq/policy0/walt/hispeed_freq
+    write_if_diff "90" /sys/devices/system/cpu/cpufreq/policy0/walt/hispeed_load
+    write_if_diff "1689600" /sys/devices/system/cpu/cpufreq/policy6/walt/hispeed_freq
+    write_if_diff "90" /sys/devices/system/cpu/cpufreq/policy6/walt/hispeed_load
+    write_if_diff "85" /proc/sys/walt/sched_downmigrate
+    write_if_diff "" /proc/sys/walt/sched_lib_name
+    write_if_diff "0" /proc/sys/walt/sched_lib_mask_force
+    write_if_diff "0" /proc/sys/walt/input_boost/sched_boost_on_input
+    write_if_diff "4" /sys/devices/system/cpu/cpu0/core_ctl/min_cpus
+    write_if_diff "0" /sys/devices/system/cpu/cpu6/core_ctl/min_cpus
+    write_if_diff "547000" /sys/devices/system/cpu/bus_dcvs/DDR/boost_freq
+    write_if_diff "350000" /sys/devices/system/cpu/bus_dcvs/LLCC/boost_freq
+    write_if_diff "12" /sys/class/kgsl/kgsl-3d0/min_pwrlevel
+    write_if_diff "80" /sys/class/kgsl/kgsl-3d0/idle_timer
+    write_if_diff "60" /proc/sys/vm/swappiness
     write_if_diff "0" /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive
     write_if_diff "0.00" /dev/cpuctl/top-app/cpu.uclamp.min
     write_if_diff "0-5" /dev/cpuset/top-app/g-others/cpus
@@ -184,7 +229,7 @@ while :; do
     if [ -n "$FORT_PID" ] && is_fortnite_foreground "$FORT_PID"; then
         if [ "$ACTIVE" = "0" ]; then
             ACTIVE=1
-            log_msg "Fortnite active/foreground (PID: $FORT_PID). Applying 120Hz lock & CPU/scx/uclamp tuning."
+            log_msg "Fortnite active/foreground (PID: $FORT_PID). Applying 120Hz lock & SM8750 WALT/DDR/GPU tuning."
             ensure_gus_immutable
             apply_120hz_display
             apply_gaming_tuning
@@ -194,7 +239,7 @@ while :; do
     else
         if [ "$ACTIVE" = "1" ]; then
             ACTIVE=0
-            log_msg "Fortnite exited/backgrounded/screen-off. Restoring idle scx/uclamp defaults."
+            log_msg "Fortnite exited/backgrounded/screen-off. Restoring idle WALT/uclamp/bus defaults."
             restore_idle_defaults
         fi
     fi

@@ -1,5 +1,11 @@
 # Fortnite 120Hz Boost & CPU Optimizer - Changelog
 
+## [v1.1.0] - 2026-11-29
+
+- **Real SM8750 WALT Scheduler Tuning (Fixes broken `scx` paths)**: Replaced non-existent `policy*/scx/target_loads` writes with verified kernel `6.6.118` WALT tunables (`policy0/walt/hispeed_freq=2400000`, `policy6/walt/hispeed_freq=3283200`, `hispeed_load=75`, `sched_downmigrate=55`, `sched_lib_name=libUnreal.so`, `sched_lib_mask_force=255`).
+- **Unlock `policy0` 3.53GHz & Expand Cooling Reset**: Removed `3.07GHz` cap on Oryon-L (`policy0`) to cut `RHIThreadTime` frame drops (identified as 70.8% of >10ms drops in 20-min BR telemetry), and cleared cooling devices `8, 9, 31, 32, 33, 34, 36`.
+- **`core_ctl` / `bus_dcvs` / Adreno 830 / Swap Optimizations**: Keeps all 8 cores unpaused (`core_ctl/min_cpus` `6`/`2`), raises `DDR`/`LLCC` `boost_freq` (`3686000`/`1066000`), sets Adreno 830 `min_pwrlevel=8` (`525MHz`) + `idle_timer=10000`, and lowers `vm.swappiness=10` while gaming (curbing 429–468MB zRAM swap thrash) with full idle restore on exit.
+
 ## [v1.0.1] - 2026-11-28
 
 - **Fix Post-Reboot PID Reuse**: Clears stale `fortnite_120hz_boost.pid` in `service.sh` and verifies `/proc/$OLD_PID/cmdline` in `fortnite_watcher.sh` so an unrelated post-reboot PID never blocks watcher startup.
