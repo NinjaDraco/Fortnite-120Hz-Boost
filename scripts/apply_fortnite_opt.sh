@@ -25,10 +25,22 @@ fi
 
 FORT_UG=$(stat -c '%u:%g' "$DATA_DIR" 2>/dev/null)
 [ -z "$FORT_UG" ] && FORT_UG="10387:10387"
+FORT_UID=${FORT_UG%%:*}
 
 mkdir -p "$CONF_DIR" 2>/dev/null
 chown "$FORT_UG" "$CONF_DIR" 2>/dev/null
 chcon u:object_r:app_data_file:s0 "$CONF_DIR" 2>/dev/null
+
+# 0. Guard against stale immutable flags or UID mismatches left by uninstall/reinstall
+for existing in "$CONF_DIR"/*.ini; do
+    [ -e "$existing" ] || continue
+    f_uid=$(stat -c '%u' "$existing" 2>/dev/null)
+    if [ -n "$f_uid" ] && [ "$f_uid" != "$FORT_UID" ]; then
+        chattr -i "$existing" 2>/dev/null
+        chown "$FORT_UG" "$existing" 2>/dev/null
+        log_apply "Fixed stale UID ($f_uid -> $FORT_UID) on ${existing##*/}"
+    fi
+done
 
 # 1. Deploy/patch and immutable-lock GameUserSettings.ini (preserve existing user HUD/account data)
 if [ -f "$SRC_DIR/GameUserSettings.ini" ]; then
@@ -194,7 +206,10 @@ if [ -f "$SRC_DIR/UECommandLine.txt" ]; then
         chcon u:object_r:app_data_file:s0 "$target" 2>/dev/null
     done
     if [ -d "$SD_UE_DIR" ]; then
+        SD_MEDIA_UE="/data/media/0/Android/data/com.epicgames.fortnite/files/UnrealGame/FortniteGame/FortniteGame"
+        chattr -i "$SD_MEDIA_UE/UECommandLine.txt" 2>/dev/null
         cp -f "$SRC_DIR/UECommandLine.txt" "$SD_UE_DIR/UECommandLine.txt" 2>/dev/null
+        chown "${FORT_UID}:1078" "$SD_MEDIA_UE/UECommandLine.txt" 2>/dev/null
         chmod 0664 "$SD_UE_DIR/UECommandLine.txt" 2>/dev/null
         rm -f "$SD_UE_DIR/UE4CommandLine.txt" 2>/dev/null
     fi

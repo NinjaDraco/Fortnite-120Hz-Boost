@@ -7,7 +7,9 @@
 MODDIR="/data/adb/modules/fortnite_120hz_boost"
 LOG_FILE="/data/local/tmp/fortnite_120hz_boost.log"
 PID_FILE="/data/local/tmp/fortnite_120hz_boost.pid"
-CONF_FILE="/data/data/com.epicgames.fortnite/files/UnrealGame/FortniteGame/FortniteGame/Saved/Config/Android/GameUserSettings.ini"
+DATA_DIR="/data/data/com.epicgames.fortnite"
+SD_DATA_DIR="/data/media/0/Android/data/com.epicgames.fortnite"
+CONF_FILE="$DATA_DIR/files/UnrealGame/FortniteGame/FortniteGame/Saved/Config/Android/GameUserSettings.ini"
 
 if [ -f "$PID_FILE" ]; then
     OLD_PID=$(cat "$PID_FILE" 2>/dev/null)
@@ -201,7 +203,31 @@ is_fortnite_foreground() {
     return 1
 }
 
+guard_stale_immutable() {
+    if [ ! -d "$DATA_DIR" ]; then
+        for f in "$CONF_FILE" "$SD_DATA_DIR/files/UnrealGame/FortniteGame/FortniteGame/UECommandLine.txt"; do
+            if [ -f "$f" ] && lsattr "$f" 2>/dev/null | awk '{print $1}' | grep -q 'i'; then
+                chattr -i "$f" 2>/dev/null
+                log_msg "Unlocked stale immutable file after uninstall: $f"
+            fi
+        done
+        return 1
+    fi
+
+    if [ -f "$CONF_FILE" ]; then
+        data_uid=$(stat -c '%u' "$DATA_DIR" 2>/dev/null)
+        conf_uid=$(stat -c '%u' "$CONF_FILE" 2>/dev/null)
+        if [ -n "$data_uid" ] && [ -n "$conf_uid" ] && [ "$data_uid" != "$conf_uid" ]; then
+            log_msg "UID mismatch detected (app=$data_uid, config=$conf_uid). Unlocking & re-applying ownership..."
+            chattr -i "$CONF_FILE" 2>/dev/null
+            sh "$MODDIR/scripts/apply_fortnite_opt.sh" "$MODDIR" >> "$LOG_FILE" 2>&1
+        fi
+    fi
+    return 0
+}
+
 ensure_gus_immutable() {
+    guard_stale_immutable || return 0
     if [ -f "$CONF_FILE" ]; then
         if ! lsattr "$CONF_FILE" 2>/dev/null | awk '{print $1}' | grep -q 'i'; then
             chattr +i "$CONF_FILE" 2>/dev/null
@@ -242,6 +268,7 @@ while :; do
             log_msg "Fortnite exited/backgrounded/screen-off. Restoring idle WALT/uclamp/bus defaults."
             restore_idle_defaults
         fi
+        guard_stale_immutable >/dev/null 2>&1
     fi
 
     sleep 4

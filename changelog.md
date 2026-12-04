@@ -1,5 +1,9 @@
 # Fortnite 120Hz Boost & CPU Optimizer - Changelog
 
+## [v1.1.1] - 2026-12-04
+
+- **Auto-Unlock & UID Mismatch Guard on Uninstall/Reinstall**: Added `guard_stale_immutable()` in `fortnite_watcher.sh` and pre-deploy UID checks in `apply_fortnite_opt.sh`. Automatically runs `chattr -i` if `com.epicgames.fortnite` is uninstalled (preventing locked leftover files that break future reinstalls with `Permission denied`), and repairs `chown` ownership + re-applies config if a reinstall assigns a new app UID.
+
 ## [v1.1.0] - 2026-11-29
 
 - **Real SM8750 WALT Scheduler Tuning (Fixes broken `scx` paths)**: Replaced non-existent `policy*/scx/target_loads` writes with verified kernel `6.6.118` WALT tunables (`policy0/walt/hispeed_freq=2400000`, `policy6/walt/hispeed_freq=3283200`, `hispeed_load=75`, `sched_downmigrate=55`, `sched_lib_name=libUnreal.so`, `sched_lib_mask_force=255`).
